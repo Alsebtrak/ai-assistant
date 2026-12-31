@@ -7,6 +7,7 @@ def test_parse_existing_plant_check():
     raw = json.dumps(
         {
             "existing_code": "p04",
+            "candidates": ["P01", "P04", "P99"],
             "trend": "worse",
             "assessment": "Края листьев сухие",
             "issues": ["сухие края"],
@@ -15,6 +16,7 @@ def test_parse_existing_plant_check():
     )
     result = plant_vision.parse_analysis(raw, ["P04", "P01"], has_previous=True)
     assert result["existing_code"] == "P04"
+    assert result["candidates"] == ["P04", "P01"]
     assert result["trend"] == "worse"
     assert result["issues"] == ["сухие края"]
 
@@ -23,6 +25,7 @@ def test_unknown_code_becomes_new_plant():
     raw = json.dumps(
         {
             "existing_code": "P99",
+            "candidates": ["P16", "P01"],
             "name": "Monstera deliciosa",
             "profile": "tropical_aroid",
             "confidence": "high",
@@ -39,8 +42,9 @@ def test_unknown_code_becomes_new_plant():
             "recommendations": "Поливать реже",
         }
     )
-    result = plant_vision.parse_analysis(raw, ["P04"])
+    result = plant_vision.parse_analysis(raw, ["P04", "P16"])
     assert result["existing_code"] is None
+    assert result["candidates"] == ["P16"]
     assert result["name"] == "Monstera deliciosa"
     assert result["rules"]["interval"] == {"summer": 7, "winter": 12}
     assert result["trend"] == "first"

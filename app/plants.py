@@ -5,6 +5,7 @@
 """
 
 import re
+import uuid
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
@@ -166,8 +167,8 @@ def format_check(plant: dict, analysis: dict) -> str:
     return f"🌿 {plant['id']} · {plant['name']}\n" + format_assessment(analysis)
 
 
-def format_candidate(data: dict, code: str) -> str:
-    lines = [f"🆕 Похоже, это новое растение: {code} · {data.get('name') or '—'}"]
+def format_candidate(data: dict) -> str:
+    lines = [f"🆕 Похоже, это новое растение: {data.get('name') or '—'}"]
     if data.get("care"):
         lines.append(data["care"])
     lines.append(format_assessment(data))
@@ -400,6 +401,7 @@ async def record_check(
     today: date,
 ) -> PlantCheck:
     check = PlantCheck(
+        id=uuid.uuid4(),
         user_id=user_id,
         plant_id=plant_id,
         photo_key=photo_key,

@@ -172,6 +172,7 @@ class PlantState(Base):
     repeats: Mapped[int] = mapped_column(Integer, default=0)
     last_check_at: Mapped[date | None] = mapped_column(Date)
     photo_requested_at: Mapped[date | None] = mapped_column(Date)
+    current_photo_key: Mapped[str | None] = mapped_column(String(512))
 
 
 class Plant(Base):

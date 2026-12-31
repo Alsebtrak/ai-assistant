@@ -41,6 +41,8 @@ from app.models import (
     Measurement,
     PendingPhoto,
     PendingPlant,
+    PlantCheck,
+    PlantState,
     SkinLog,
 )
 from app.router import (
@@ -624,34 +626,74 @@ async def on_plant_photo(message: Message, bot: Bot) -> None:
     await process_plant_photo(message, message.from_user.id, buffer.getvalue())
 
 
-def plant_add_keyboard(pending_id, code: str) -> InlineKeyboardMarkup:
+def plant_choice_keyboard(
+    pending_id,
+    existing_code: str | None,
+    candidates: list[str],
+    names: dict[str, str],
+    new_code: str,
+) -> InlineKeyboardMarkup:
+    rows = []
+    codes = list(candidates)
+    if existing_code and existing_code not in codes:
+        codes.insert(0, existing_code)
+    for code in codes[:4]:
+        mark = "✅ " if code == existing_code else ""
+        name = names.get(code) or code
+        short = name if len(name) <= 40 else name[:39] + "…"
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=f"{mark}{short}",
+                    callback_data=f"plantpick:{pending_id}:{code}",
+                )
+            ]
+        )
+    new_label = "🆕 Это новое — добавить" if codes else "✅ Добавить как новое"
+    rows.append(
+        [
+            InlineKeyboardButton(text=new_label, callback_data=f"plantadd:yes:{pending_id}"),
+            InlineKeyboardButton(text="❌ Не добавлять", callback_data=f"plantadd:no:{pending_id}"),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def plant_check_keyboard(check_id) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text=f"✅ Добавить {code}", callback_data=f"plantadd:yes:{pending_id}"
+                    text="📌 Добавить как актуальное фото",
+                    callback_data=f"plantcur:{check_id}",
                 ),
                 InlineKeyboardButton(
-                    text="❌ Не добавлять", callback_data=f"plantadd:no:{pending_id}"
+                    text="Пропустить", callback_data=f"plantskip:{check_id}"
                 ),
             ]
         ]
     )
 
 
-async def send_plant_check(message: Message, text: str, previous: bytes) -> None:
+async def send_plant_check(
+    message: Message,
+    text: str,
+    previous: bytes,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
     photo = BufferedInputFile(previous, filename="plant_previous.jpg")
     if len(text) <= 1024:
-        await message.answer_photo(photo, caption=text)
+        await message.answer_photo(photo, caption=text, reply_markup=reply_markup)
         return
     await message.answer_photo(photo, caption="📷 Фото для сравнения (прошлое состояние)")
-    for part in split_message(text):
-        await message.answer(part)
+    parts = split_message(text)
+    for index, part in enumerate(parts):
+        markup = reply_markup if index == len(parts) - 1 else None
+        await message.answer(part, reply_markup=markup)
 
 
 async def process_plant_photo(message: Message, user_id: int, data: bytes) -> None:
     tags.set_tag("растения")
-    today = datetime.now(plants.MSK).date()
     await message.answer("Смотрю растение…")
     photo_key = f"{user_id}/plants/{uuid.uuid4()}.jpg"
     try:
@@ -670,43 +712,9 @@ async def process_plant_photo(message: Message, user_id: int, data: bytes) -> No
         await message.answer("Не смог разобрать фото растения. Попробуй ещё раз.")
         return
 
-    code = result.get("existing_code")
-    if code:
-        plant = next((item for item in known_plants if item["id"] == code), None)
-        if plant is not None:
-            async with SessionLocal() as session:
-                last = await plants.last_check(session, user_id, code)
-            try:
-                previous = (
-                    await storage.get(last.photo_key)
-                    if last and last.photo_key
-                    else await plants.photo_for(plant)
-                )
-            except Exception:
-                log.exception("plant previous photo failed")
-                previous = None
-            if previous:
-                try:
-                    comparison = await plant_vision.assess(
-                        plant["name"],
-                        (data, "image/jpeg"),
-                        (previous, "image/jpeg"),
-                        care=plant.get("care") or "",
-                    )
-                    result = {**result, **comparison, "existing_code": code}
-                except Exception:
-                    log.exception("plant comparison failed")
-            async with SessionLocal() as session:
-                await plants.record_check(session, user_id, code, photo_key, result, today)
-                await session.commit()
-            text = plants.format_check(plant, result)
-            if previous:
-                await send_plant_check(message, text, previous)
-            else:
-                await message.answer(text)
-            return
-
-    code = plants.next_code([plant["id"] for plant in known_plants])
+    existing_code = result.get("existing_code")
+    candidate_codes = result.get("candidates") or []
+    new_code = plants.next_code([plant["id"] for plant in known_plants])
     try:
         async with SessionLocal() as session:
             pending = PendingPlant(user_id=user_id, photo_key=photo_key, data=result)
@@ -717,9 +725,21 @@ async def process_plant_photo(message: Message, user_id: int, data: bytes) -> No
         log.exception("pending plant save failed")
         await message.answer("Не смог сохранить фото растения. Попробуй ещё раз.")
         return
+    names = {plant["id"]: plant["name"] for plant in known_plants}
+    if existing_code:
+        lines = [
+            f"🔎 Похоже, это {names.get(existing_code) or existing_code}.",
+            "Подтверди или выбери другое растение — сравню с его прошлым фото.",
+        ]
+    else:
+        lines = [plants.format_candidate(result)]
+        if candidate_codes:
+            lines.append("Если это не новое растение, выбери похожее ниже.")
     await message.answer(
-        plants.format_candidate(result, code),
-        reply_markup=plant_add_keyboard(pending_id, code),
+        "\n".join(lines),
+        reply_markup=plant_choice_keyboard(
+            pending_id, existing_code, candidate_codes, names, new_code
+        ),
     )
 
 
@@ -896,6 +916,93 @@ async def on_plant_reply(message: Message) -> None:
         answer = await plants.apply_reply(session, message.from_user.id, parsed, today)
         await session.commit()
     await message.answer(answer)
+
+
+@router.callback_query(F.data.startswith("plantpick:"))
+async def on_plant_pick(callback: CallbackQuery) -> None:
+    tags.set_tag("растения")
+    _, raw_id, code = (callback.data or "").split(":")
+    code = code.upper()
+    user_id = callback.from_user.id
+    async with SessionLocal() as session:
+        pending = await session.get(PendingPlant, uuid.UUID(raw_id))
+        if pending is None or pending.user_id != user_id:
+            await callback.answer("Уже обработано")
+            return
+        photo_key = pending.photo_key or ""
+        data = pending.data or {}
+        plant = await plants.find_plant(session, user_id, code)
+        state = await session.get(PlantState, (user_id, code)) if plant else None
+        previous_key = state.current_photo_key if state and state.current_photo_key else None
+        await session.delete(pending)
+        await session.commit()
+    await callback.message.edit_reply_markup(reply_markup=None)
+    if plant is None:
+        await callback.answer("Не нашёл это растение")
+        return
+    await callback.answer("Сравниваю")
+    try:
+        current = await storage.get(photo_key)
+    except Exception:
+        log.exception("plant pending photo load failed")
+        await callback.message.answer("Не смог загрузить фото. Пришли его ещё раз.")
+        return
+    previous = None
+    try:
+        previous = (
+            await storage.get(previous_key) if previous_key else await plants.photo_for(plant)
+        )
+    except Exception:
+        log.exception("plant previous photo failed")
+    result = data
+    if previous:
+        try:
+            comparison = await plant_vision.assess(
+                plant["name"],
+                (current, "image/jpeg"),
+                (previous, "image/jpeg"),
+                care=plant.get("care") or "",
+            )
+            result = {**comparison, "existing_code": code}
+        except Exception:
+            log.exception("plant comparison failed")
+    today = datetime.now(plants.MSK).date()
+    async with SessionLocal() as session:
+        check = await plants.record_check(session, user_id, code, photo_key, result, today)
+        check_id = check.id
+        await session.commit()
+    markup = plant_check_keyboard(check_id)
+    text = plants.format_check(plant, result)
+    if previous:
+        await send_plant_check(callback.message, text, previous, reply_markup=markup)
+    else:
+        await callback.message.answer(text, reply_markup=markup)
+
+
+@router.callback_query(F.data.startswith("plantcur:"))
+async def on_plant_current(callback: CallbackQuery) -> None:
+    tags.set_tag("растения")
+    check_id = uuid.UUID((callback.data or "").split(":", 1)[1])
+    async with SessionLocal() as session:
+        check = await session.get(PlantCheck, check_id)
+        if check is None or check.user_id != callback.from_user.id:
+            await callback.answer("Не найдено")
+            return
+        state = await session.get(PlantState, (check.user_id, check.plant_id))
+        if state is None:
+            state = PlantState(user_id=check.user_id, plant_id=check.plant_id)
+            session.add(state)
+        state.current_photo_key = check.photo_key
+        await session.commit()
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.answer("Фото стало актуальным")
+
+
+@router.callback_query(F.data.startswith("plantskip:"))
+async def on_plant_skip(callback: CallbackQuery) -> None:
+    tags.set_tag("растения")
+    await callback.message.edit_reply_markup(reply_markup=None)
+    await callback.answer("Пропущено")
 
 
 @router.callback_query(F.data.startswith("plantadd:"))

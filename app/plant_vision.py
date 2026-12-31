@@ -28,10 +28,13 @@ def _analyze_system(known_text: str, has_previous: bool) -> str:
         "Ты помогаешь следить за комнатными растениями. На фото — растение владельца.\n"
         "Известные растения (код: название):\n"
         f"{known_text}\n\n"
-        "Если растение совпадает с одним из известных (тот же вид/сорт), верни его код в "
-        "existing_code, а name/care/profile/rules не заполняй. Если это новое растение — "
-        "existing_code: null, придумай name (вид по-русски и латынь), короткое care, "
-        f"выбери profile из [{profiles}] или null и заполни rules:\n"
+        "existing_code указывай только если уверен, что на фото тот же вид и сорт; при "
+        "малейшем сомнении ставь null. В candidates перечисли до 4 кодов только реально "
+        "похожих известных растений (тот же род или похожая форма листьев), даже если "
+        "выбрал existing_code; не добавляй неподходящие растения.\n"
+        "Поля name (вид по-русски и латынь), confidence, care, profile и rules заполняй "
+        "всегда по растению на фото. profile — из "
+        f"[{profiles}] или null; rules по образцу:\n"
         '{"dry_depth_cm": 2.5, "interval": {"summer": 6, "winter": 9}, '
         '"water": "как поливать", "never": "чего нельзя", "humidity": "влажность", '
         '"feed": {"dose": 0.5, "every_days": 30, "months": [3,4,5,6,7,8,9]}, '
@@ -42,7 +45,8 @@ def _analyze_system(known_text: str, has_previous: bool) -> str:
         "Оцени состояние растения по листьям и грунту. " + compare + "\n"
         "recommendations — что сделать или изменить в уходе, 1–2 предложения. "
         "Ответ — только JSON без markdown:\n"
-        '{"existing_code": "P04" или null, "name": "...", "confidence": "high|medium|low", '
+        '{"existing_code": "P04" или null, "candidates": ["P01", "P16"], '
+        '"name": "...", "confidence": "high|medium|low", '
         '"care": "...", "profile": "...", "rules": {...}, "assessment": "...", '
         '"trend": "better|same|worse|first", "issues": ["..."], "recommendations": "..."}'
     )
@@ -141,9 +145,17 @@ def parse_analysis(raw: str, known_codes: list[str], has_previous: bool = False)
     data = parse_json(raw)
     if not isinstance(data, dict):
         data = {}
-    existing = str(data.get("existing_code") or "").strip().upper()
-    if existing and existing in known_codes:
-        return {"existing_code": existing, **_clean_check(data, has_previous)}
+    known = {code.upper(): code for code in known_codes}
+    existing = known.get(str(data.get("existing_code") or "").strip().upper())
+    raw_candidates = data.get("candidates")
+    candidates: list[str] = []
+    if isinstance(raw_candidates, list):
+        for item in raw_candidates:
+            code = known.get(str(item).strip().upper())
+            if code and code != existing and code not in candidates:
+                candidates.append(code)
+    if existing:
+        candidates = [existing, *candidates[:3]]
     profile = str(data.get("profile") or "")
     if profile not in plants.PLAN["profiles"]:
         profile = "unknown"
@@ -151,7 +163,8 @@ def parse_analysis(raw: str, known_codes: list[str], has_previous: bool = False)
     if confidence not in CONFIDENCE:
         confidence = "medium"
     return {
-        "existing_code": None,
+        "existing_code": existing,
+        "candidates": candidates[:4],
         "name": str(data.get("name") or "Новое растение").strip()[:200],
         "profile": profile,
         "confidence": confidence,

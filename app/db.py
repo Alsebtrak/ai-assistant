@@ -21,6 +21,7 @@ MIGRATIONS = (
     "ALTER TABLE meal_logs ADD COLUMN IF NOT EXISTS confirmed boolean NOT NULL DEFAULT true",
     "ALTER TABLE plant_states ADD COLUMN IF NOT EXISTS last_check_at date",
     "ALTER TABLE plant_states ADD COLUMN IF NOT EXISTS photo_requested_at date",
+    "ALTER TABLE plant_states ADD COLUMN IF NOT EXISTS current_photo_key varchar(512)",
 )
 
 

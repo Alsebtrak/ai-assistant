@@ -166,7 +166,7 @@ def test_format_assessment_and_candidate():
         "name": "Ficus",
         "care": "свет",
     }
-    text = plants.format_candidate(data, "P25")
-    assert "P25" in text
+    text = plants.format_candidate(data)
+    assert "Ficus" in text
     assert "Стало хуже" in text
     assert "просушить" in text
