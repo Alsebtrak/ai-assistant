@@ -1,6 +1,14 @@
-"""Разбивка длинных ответов на сообщения Telegram."""
+"""Разбивка длинных ответов на сообщения Telegram и общий разбор ссылок."""
+
+import re
 
 LIMIT = 3900
+URL_RE = re.compile(r"https?://[^\s<>\"']+")
+
+
+def extract_url(text: str) -> str | None:
+    match = URL_RE.search(text)
+    return match.group(0).rstrip(".,);") if match else None
 
 
 def split_message(text: str, limit: int = LIMIT) -> list[str]:

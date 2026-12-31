@@ -5,15 +5,16 @@ from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 from zoneinfo import ZoneInfo
 
-from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
+from aiogram.exceptions import TelegramForbiddenError
+from aiogram.types import BufferedInputFile, InlineKeyboardButton, InlineKeyboardMarkup
 from arq import cron
 from arq.connections import RedisSettings
 from pypdf import PdfReader
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
-from app import storage
+from app import health, hosting, nutrition, plants, storage, tags
 from app.config import settings
-from app.db import SessionLocal
+from app.db import SessionLocal, init_db
 from app.digest import build_digest
 from app.extract import (
     ExtractError,
@@ -22,7 +23,7 @@ from app.extract import (
     extract_from_text,
 )
 from app.memory import index_document
-from app.models import Document, Reminder
+from app.models import Document, MealLog, PendingPhoto, Reminder, SkinLog
 from app.reminders import next_due
 from app.sheets import xlsx_to_text
 from app.telegram import make_bot
@@ -105,6 +106,7 @@ async def notify(document: Document, text: str, with_buttons: bool) -> None:
 
 
 async def process_document(ctx, document_id: str) -> None:
+    tags.set_tag("документы")
     async with SessionLocal() as session:
         document = await session.get(Document, uuid.UUID(document_id))
         if document is None or document.status != "pending":
@@ -157,6 +159,7 @@ MSK = ZoneInfo("Europe/Moscow")
 
 
 async def send_digest(ctx) -> None:
+    tags.set_tag("дайджест")
     if not settings.owner_telegram_id:
         return
     now = datetime.now(UTC)
@@ -203,7 +206,30 @@ async def send_digest(ctx) -> None:
         await bot.session.close()
 
 
+async def deliver_reminders(bot, rows, now: datetime, commit) -> None:
+    """Один сбой отправки не рвёт батч и не теряет успешные отметки."""
+    for reminder in rows:
+        try:
+            await bot.send_message(reminder.user_id, f"⏰ {reminder.text}")
+        except TelegramForbiddenError:
+            log.warning("reminder dropped: user %s blocked bot", reminder.user_id)
+            reminder.sent_at = now
+            await commit()
+            continue
+        except Exception as exc:  # noqa: BLE001
+            log.warning("reminder failed for %s: %s", reminder.user_id, str(exc)[:200])
+            continue
+        upcoming = next_due(reminder.due_at, reminder.repeat_days, now)
+        if upcoming:
+            reminder.due_at = upcoming
+            reminder.sent_at = None
+        else:
+            reminder.sent_at = now
+        await commit()
+
+
 async def check_reminders(ctx) -> None:
+    tags.set_tag("напоминания")
     now = datetime.now(UTC)
     async with SessionLocal() as session:
         rows = list(
@@ -220,23 +246,204 @@ async def check_reminders(ctx) -> None:
 
         bot = make_bot()
         try:
-            for reminder in rows:
-                await bot.send_message(reminder.user_id, f"⏰ {reminder.text}")
-                upcoming = next_due(reminder.due_at, reminder.repeat_days, now)
-                if upcoming:
-                    reminder.due_at = upcoming
-                    reminder.sent_at = None
-                else:
-                    reminder.sent_at = now
-            await session.commit()
+            await deliver_reminders(bot, rows, now, session.commit)
         finally:
             await bot.session.close()
 
 
+async def check_plants(ctx) -> None:
+    tags.set_tag("растения")
+    if not settings.owner_telegram_id:
+        return
+    today = datetime.now(plants.MSK).date()
+    async with SessionLocal() as session:
+        cards, summary = await plants.daily_cards(session, settings.owner_telegram_id, today)
+        if not cards and not summary:
+            return
+        plant_map = {
+            plant["id"]: plant
+            for plant in await plants.all_plants(session, settings.owner_telegram_id)
+        }
+        bot = make_bot()
+        try:
+            for card in cards:
+                markup = plants.action_keyboard(card["plant_id"], card["feed"])
+                plant = plant_map.get(card["plant_id"])
+                photo = None
+                if plant:
+                    try:
+                        photo = await plants.photo_for(plant)
+                    except Exception:
+                        log.exception("plant photo load failed")
+                if photo:
+                    await bot.send_photo(
+                        settings.owner_telegram_id,
+                        BufferedInputFile(photo, filename=f"{card['plant_id']}.jpg"),
+                        caption=card["text"],
+                        reply_markup=markup,
+                    )
+                else:
+                    await bot.send_message(
+                        settings.owner_telegram_id, card["text"], reply_markup=markup
+                    )
+            for part in split_message(summary):
+                await bot.send_message(settings.owner_telegram_id, part)
+        except Exception:
+            log.exception("plant reminder failed")
+            await session.rollback()
+            return
+        finally:
+            await bot.session.close()
+        await session.commit()
+
+
+async def request_plant_photos(ctx) -> None:
+    tags.set_tag("растения")
+    if not settings.owner_telegram_id:
+        return
+    today = datetime.now(plants.MSK).date()
+    async with SessionLocal() as session:
+        plant_list = await plants.all_plants(session, settings.owner_telegram_id)
+        if not plant_list:
+            return
+        states = await plants.plant_states(session, settings.owner_telegram_id, plant_list)
+        batch = plants.photo_request_batch(plant_list, states, today)
+        if not batch:
+            return
+        lines = [
+            f"📷 Пора проверить состояние растений ({today:%d.%m}).",
+            "Пришли по одному фото — подпиши «цветок» или выбери «🪴 Растение» под фото:",
+        ]
+        lines.extend(f"• {plant['id']} — {plant['name']}" for plant in batch)
+        bot = make_bot()
+        try:
+            await bot.send_message(settings.owner_telegram_id, "\n".join(lines))
+        except Exception:
+            log.exception("plant photo request failed")
+            return
+        finally:
+            await bot.session.close()
+        for plant in batch:
+            states[plant["id"]].photo_requested_at = today
+        await session.commit()
+
+
+async def skin_reminder(ctx) -> None:
+    tags.set_tag("кожа")
+    if not settings.owner_telegram_id:
+        return
+    today = datetime.now(health.MSK).date()
+    async with SessionLocal() as session:
+        log = await health.get_skin_log(session, settings.owner_telegram_id, today)
+        await session.commit()
+        text = health.skin_text(log)
+        markup = health.skin_keyboard(log)
+    bot = make_bot()
+    try:
+        await bot.send_message(settings.owner_telegram_id, text, reply_markup=markup)
+    finally:
+        await bot.session.close()
+
+
+async def skin_digest(ctx) -> None:
+    tags.set_tag("кожа")
+    if not settings.owner_telegram_id:
+        return
+    today = datetime.now(health.MSK).date()
+    async with SessionLocal() as session:
+        rows = list(
+            (
+                await session.scalars(
+                    select(SkinLog)
+                    .where(
+                        SkinLog.user_id == settings.owner_telegram_id,
+                        SkinLog.date >= today - timedelta(days=6),
+                        SkinLog.date <= today,
+                    )
+                    .order_by(SkinLog.date)
+                )
+            ).all()
+        )
+    bot = make_bot()
+    try:
+        await bot.send_message(settings.owner_telegram_id, health.digest(rows, today))
+    finally:
+        await bot.session.close()
+
+
+async def meal_digest(ctx) -> None:
+    tags.set_tag("калории")
+    if not settings.owner_telegram_id:
+        return
+    today = datetime.now(nutrition.MSK).date()
+    async with SessionLocal() as session:
+        totals = await nutrition.day_totals(session, settings.owner_telegram_id, today)
+        if not totals[4]:
+            return
+        text = await nutrition.day_summary(session, settings.owner_telegram_id, today)
+    bot = make_bot()
+    try:
+        await bot.send_message(settings.owner_telegram_id, text)
+    finally:
+        await bot.session.close()
+
+
+async def hosting_weekly(ctx) -> None:
+    tags.set_tag("хостинг")
+    if not settings.owner_telegram_id:
+        return
+    today = datetime.now(health.MSK).date()
+    bot = make_bot()
+    try:
+        async with SessionLocal() as session:
+            await hosting.send_and_pin(
+                bot, session, settings.owner_telegram_id, hosting.report(today)
+            )
+    finally:
+        await bot.session.close()
+
+
+async def cleanup(ctx) -> None:
+    now = datetime.now(UTC)
+    async with SessionLocal() as session:
+        await session.execute(
+            delete(MealLog).where(
+                MealLog.confirmed.is_(False), MealLog.created_at < now - timedelta(days=2)
+            )
+        )
+        await session.execute(
+            delete(PendingPhoto).where(PendingPhoto.created_at < now - timedelta(days=1))
+        )
+        await session.commit()
+
+
+async def startup(ctx) -> None:
+    await init_db()
+
+
 class WorkerSettings:
-    functions: ClassVar = [process_document, check_reminders, send_digest]
+    on_startup = startup
+    functions: ClassVar = [
+        process_document,
+        check_reminders,
+        send_digest,
+        check_plants,
+        request_plant_photos,
+        skin_reminder,
+        skin_digest,
+        meal_digest,
+        hosting_weekly,
+        cleanup,
+    ]
     cron_jobs: ClassVar = [
         cron(check_reminders, minute=set(range(60))),
         cron(send_digest, hour=6, minute=0),
+        cron(check_plants, hour=7, minute=0),  # 10:00 МСК
+        cron(request_plant_photos, weekday="sun", hour=7, minute=0),  # вс 10:00 МСК
+        cron(skin_reminder, hour=18, minute=30),  # 21:30 МСК
+        cron(skin_digest, weekday="mon", hour=7, minute=0),  # пн 10:00 МСК
+        cron(meal_digest, hour=19, minute=0),  # 22:00 МСК
+        cron(hosting_weekly, weekday="mon", hour=7, minute=0),  # пн 10:00 МСК
+        cron(cleanup, hour=1, minute=0),  # 04:00 МСК
     ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)

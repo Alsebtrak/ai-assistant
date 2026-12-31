@@ -6,6 +6,7 @@ LLM используется только внутри обработчиков 
 
 import ipaddress
 import re
+import socket
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from urllib.parse import urlparse
@@ -16,15 +17,18 @@ from bs4 import BeautifulSoup
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import llm
+from app import llm, nutrition
 from app.extract import parse_json
 from app.memory import index_document
 from app.models import Document, Fact, Measurement, Reminder
 from app.prompts import ANSWER_STYLE
+from app.text import URL_RE
 
-URL_RE = re.compile(r"https?://[^\s<>\"']+")
-REMEMBER_RE = re.compile(r"^\s*(запомни|запиши|сохрани)\b[:,]?\s*(.*)$", re.IGNORECASE | re.DOTALL)
-REMIND_RE = re.compile(r"^\s*(напомни|напоминание|не забудь)\b", re.IGNORECASE)
+REMEMBER_RE = re.compile(
+    r"^\s*(памят\w*|запомн\w*|запиш\w*|сохран\w*)\b[:,]?\s*(.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+REMIND_RE = re.compile(r"^\s*(напомн\w*|напоминани\w*|не забудь)\b", re.IGNORECASE)
 SEARCH_RE = re.compile(
     r"\b(найди|поищи|узнай|загугли|посмотри в интернете|сколько нужно|какие нормативы|"
     r"какие правила|что говорят)\b",
@@ -76,13 +80,23 @@ def classify(text: str) -> str:
     return "question"
 
 
-def extract_url(text: str) -> str | None:
-    match = URL_RE.search(text)
-    return match.group(0).rstrip(".,);") if match else None
+def _ip_allowed(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_reserved
+        or ip.is_multicast
+        or ip.is_unspecified
+    )
 
 
 def is_safe_url(url: str) -> bool:
-    """Запрет локальных адресов: бот не должен ходить внутрь сети (SSRF)."""
+    """Запрет локальных адресов: бот не должен ходить внутрь сети (SSRF).
+
+    Доменные имена резолвятся здесь же: иначе hostname с A-записью на 127.0.0.1
+    проходил бы проверку, а запрос шёл внутрь.
+    """
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname:
         return False
@@ -90,10 +104,38 @@ def is_safe_url(url: str) -> bool:
     if host in {"localhost", "metadata.google.internal"} or host.endswith(".internal"):
         return False
     try:
-        ip = ipaddress.ip_address(host)
+        return _ip_allowed(ipaddress.ip_address(host))
     except ValueError:
-        return True
-    return not (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved)
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False
+    addresses = {info[4][0] for info in infos}
+    if not addresses:
+        return False
+    try:
+        return all(_ip_allowed(ipaddress.ip_address(address)) for address in addresses)
+    except ValueError:
+        return False
+
+
+async def fetch_safe(url: str, max_redirects: int = 3) -> httpx.Response | None:
+    """GET с проверкой каждого шага редиректа, чтобы 302 не увёл внутрь сети."""
+    async with httpx.AsyncClient(
+        follow_redirects=False, timeout=20, headers={"User-Agent": "Mozilla/5.0"}
+    ) as client:
+        for _ in range(max_redirects + 1):
+            if not is_safe_url(url):
+                return None
+            response = await client.get(url)
+            if not response.is_redirect:
+                return response
+            location = response.headers.get("location")
+            if not location:
+                return response
+            url = str(response.url.join(location))
+    return None
 
 
 async def metric_rows(
@@ -136,6 +178,8 @@ async def metric_rows(
     if rows:
         return rows
 
+    if metric:
+        return None  # запрошен неизвестный показатель — пусть отвечает обычный путь
     names = (
         await session.scalars(
             select(Measurement.name).where(Measurement.user_id == user_id).distinct().limit(30)
@@ -146,8 +190,10 @@ async def metric_rows(
     return "В памяти пока нет измерений. Пришли фото анализа или импортируй КДЛ."
 
 
-async def ask_metric(session: AsyncSession, user_id: int, text: str) -> str:
+async def ask_metric(session: AsyncSession, user_id: int, text: str) -> str | None:
     result = await metric_rows(session, user_id, text)
+    if result is None:
+        return None
     if isinstance(result, str):
         return result
     return "\n".join(
@@ -204,6 +250,16 @@ async def record_metric(session: AsyncSession, user_id: int, text: str) -> str:
         )
     )
     await session.commit()
+    if "вес" in name.lower():
+        profile = await nutrition.get_profile(session, user_id)
+        if profile is not None:
+            profile.weight_kg = value
+            profile.target_kcal = nutrition.target_kcal(profile)
+            await session.commit()
+            return (
+                f"Записал: {name} {value:g} {unit or ''}. "
+                f"Норма обновлена: {profile.target_kcal} ккал."
+            ).strip()
     return f"Записал: {name} {value:g} {unit or ''}".strip()
 
 
@@ -308,7 +364,8 @@ async def shot_stats(session: AsyncSession, user_id: int) -> str:
     return format_shot_stats(rows)
 
 
-async def remember(session: AsyncSession, user_id: int, text: str) -> str:
+async def extract_facts(session: AsyncSession, user_id: int, text: str) -> int:
+    """Структурированные факты для профиля из свободной фразы."""
     raw = await llm.chat(
         [
             {
@@ -341,7 +398,59 @@ async def remember(session: AsyncSession, user_id: int, text: str) -> str:
         session.add(Fact(user_id=user_id, key=key, value=value))
         saved += 1
     await session.commit()
+    return saved
+
+
+async def remember(session: AsyncSession, user_id: int, text: str) -> str:
+    saved = await extract_facts(session, user_id, text)
     return f"Запомнил фактов: {saved}." if saved else "Не понял, что именно запомнить."
+
+
+def memory_text(text: str) -> str | None:
+    """Фраза после команды «запомни/память …»; пустая строка — команда без текста."""
+    match = REMEMBER_RE.match(text or "")
+    return match.group(2).strip() if match else None
+
+
+async def save_memory(
+    session: AsyncSession,
+    user_id: int,
+    text: str,
+    s3_key: str | None = None,
+    mime: str | None = None,
+) -> str:
+    phrase = text.strip()
+    facts = await extract_facts(session, user_id, phrase) if phrase else 0
+    document = Document(
+        user_id=user_id,
+        kind="memory",
+        status="processed",
+        raw_text=phrase or None,
+        summary=(phrase or "фото")[:500],
+        s3_key=s3_key,
+        mime=mime,
+    )
+    session.add(document)
+    await session.flush()
+    if phrase:
+        await index_document(session, document)
+    await session.commit()
+    tail = f" Фактов: {facts}." if facts else ""
+    return f"🧠 Запомнил.{tail} Пришли «память», чтобы посмотреть."
+
+
+async def list_memories(
+    session: AsyncSession, user_id: int, limit: int = 10
+) -> list[Document]:
+    rows = (
+        await session.scalars(
+            select(Document)
+            .where(Document.user_id == user_id, Document.kind == "memory")
+            .order_by(Document.created_at.desc())
+            .limit(limit)
+        )
+    ).all()
+    return list(rows)
 
 
 async def ingest_link(session: AsyncSession, user_id: int, url: str) -> str:
@@ -349,12 +458,11 @@ async def ingest_link(session: AsyncSession, user_id: int, url: str) -> str:
         return "Эту ссылку открывать не буду: локальные и служебные адреса запрещены."
 
     try:
-        async with httpx.AsyncClient(
-            follow_redirects=True, timeout=20, headers={"User-Agent": "Mozilla/5.0"}
-        ) as client:
-            response = await client.get(url)
+        response = await fetch_safe(url)
     except httpx.HTTPError as exc:
         return f"Не смог открыть ссылку: {exc}"
+    if response is None:
+        return "Эту ссылку открывать не буду: локальные и служебные адреса запрещены."
 
     if response.status_code >= 400:
         return f"Сайт ответил {response.status_code}."
@@ -445,54 +553,22 @@ async def remind(session: AsyncSession, user_id: int, text: str) -> str:
     return f"⏰ Напомню {due:%d.%m в %H:%M}: {reminder_text}{suffix}"
 
 
-async def wiki_lookup(query: str) -> tuple[str, str] | None:
-    params = {
-        "action": "query",
-        "generator": "search",
-        "gsrsearch": query,
-        "gsrlimit": 1,
-        "prop": "extracts",
-        "exintro": 1,
-        "explaintext": 1,
-        "format": "json",
-        "utf8": 1,
-    }
-    try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            response = await client.get("https://ru.wikipedia.org/w/api.php", params=params)
-        pages = response.json().get("query", {}).get("pages", {})
-    except (httpx.HTTPError, ValueError):
-        return None
-    for page in pages.values():
-        extract = (page.get("extract") or "").strip()
-        if extract:
-            return page.get("title", query), extract
-    return None
-
-
 async def search_answer(query: str) -> str:
-    found = await wiki_lookup(query)
-    context = f"Wikipedia «{found[0]}»: {found[1][:3000]}" if found else "—"
+    from app import web
+
+    results = await web.search(query)
+    if results:
+        return await web.answer(query, results)
     try:
-        answer = await llm.chat(
+        return await llm.chat(
             [
                 {
                     "role": "system",
-                    "content": (
-                        ANSWER_STYLE
-                        + " Ответь на вопрос. Если дан контекст из Wikipedia — используй его, "
-                        "но проверяй на здравый смысл. Если контекста нет — ответь из своих "
-                        "знаний. Не выдумывай точных цифр, в которых не уверен."
-                    ),
+                    "content": ANSWER_STYLE + " Ответь из своих знаний и предупреди, что не проверил.",
                 },
-                {"role": "user", "content": f"Контекст:\n{context}\n\nВопрос: {query}"},
+                {"role": "user", "content": query},
             ],
-            max_tokens=2000,
+            max_tokens=1500,
         )
     except llm.LLMError:
-        if found:
-            return f"Нашёл в Wikipedia «{found[0]}»:\n\n{found[1][:1500]}"
         return "Поиск ничего не дал, а модель не смогла ответить. Попробуй переформулировать."
-    if found:
-        answer += f"\n\nИсточник: Wikipedia — «{found[0]}»"
-    return answer

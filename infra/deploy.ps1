@@ -22,9 +22,17 @@ rm ~/assistant.tar.gz
 mv ~/.env ~/ai_assistant/.env
 cd ~/ai_assistant
 sed -i 's/\r$//' .env infra/*.sh
+bash infra/check_disk.sh
+sudo docker image prune -f >/dev/null
+sudo docker image inspect ai_assistant-base:latest >/dev/null 2>&1 || sudo docker build -f Dockerfile.base -t ai_assistant-base:latest .
 sudo docker compose up -d --build
+sudo docker image prune -f >/dev/null
 sleep 5
 curl -fsS http://localhost/health
 "@
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Deploy failed with exit code $LASTEXITCODE"
+}
 
 Write-Output "Deployed to ${User}@${HostName}"

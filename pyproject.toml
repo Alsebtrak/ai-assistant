@@ -20,6 +20,8 @@ dependencies = [
     "tzdata>=2024.1",
     "matplotlib>=3.9",
     "openpyxl>=3.1",
+    "pyyaml>=6",
+    "playwright>=1.49",
 ]
 
 [project.optional-dependencies]

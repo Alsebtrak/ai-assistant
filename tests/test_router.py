@@ -1,4 +1,15 @@
-from app.router import classify, extract_number, extract_url, is_safe_url
+import pytest
+
+from app.router import classify, extract_number, is_safe_url, memory_text
+from app.text import extract_url
+
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch):
+    monkeypatch.setattr(
+        "app.router.socket.getaddrinfo",
+        lambda *args, **kwargs: [(2, 1, 6, "", ("93.184.216.34", 0))],
+    )
 
 
 def test_classify_question():
@@ -50,12 +61,24 @@ def test_classify_shot_stats():
 
 def test_classify_remind():
     assert classify("напомни завтра в 10:00 поздравить Юлю") == "remind"
+    assert classify("напомнить 2027-04-01") == "remind"
     assert classify("Не забудь про полив") == "remind"
 
 
 def test_classify_search():
     assert classify("Найди сколько нужно на 1-й разряд по 3D стрельбе") == "search"
     assert classify("Узнай нормативы ГТО") == "search"
+
+
+def test_memory_commands():
+    assert memory_text("запомнить купить лампочки") == "купить лампочки"
+    assert memory_text("Запомни: аллергия на пенициллин") == "аллергия на пенициллин"
+    assert memory_text("память: код домофона 1234") == "код домофона 1234"
+    assert memory_text("память") == ""
+    assert memory_text("тест") is None
+    assert classify("память") == "remember"
+    assert classify("запомнить купить лампочки") == "remember"
+    assert classify("записал вес 80") == "metric"
 
 
 def test_extract_url_strips_trailing_punctuation():
@@ -66,6 +89,14 @@ def test_extract_url_strips_trailing_punctuation():
 def test_is_safe_url_allows_https():
     assert is_safe_url("https://kdl.ru")
     assert is_safe_url("http://example.com/path")
+
+
+def test_is_safe_url_blocks_hostname_to_private(monkeypatch):
+    monkeypatch.setattr(
+        "app.router.socket.getaddrinfo",
+        lambda *args, **kwargs: [(2, 1, 6, "", ("127.0.0.1", 0))],
+    )
+    assert not is_safe_url("http://evil.example/")
 
 
 def test_is_safe_url_blocks_local():

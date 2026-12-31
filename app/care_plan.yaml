@@ -1,0 +1,367 @@
+﻿meta:
+  version: 1
+  created: 2026-11-22
+  timezone: "Europe/Moscow"          # TBD: подтвердить
+  hemisphere: north
+  seasons:
+    winter: [10, 11, 12, 1, 2]       # интервалы из interval.winter
+    summer: [3, 4, 5, 6, 7, 8, 9]    # интервалы из interval.summer
+  light_note: >
+    Почти все стоят у окна, прямого солнца мало. Зимой (окт–фев) света критически не хватает:
+    интервалы растягивать, рост не стимулировать.
+  water_source: >
+    Обычная водопроводная, отстоянная 12–24 ч. Для Alocasia и Calathea — фильтрованная
+    или отстоянная, комнатной температуры. Холодной водой не поливать.
+
+delivery:
+  channel: messenger
+  default_time: "10:00"
+  quiet_hours: "21:00-09:00"
+  batching: "одно сообщение в день со списком всех проверок"
+  weekly_digest: "пн 10:00 — что предстоит на неделе + напоминание осмотреть листья снизу"
+  monthly_digest: "1-е число 10:00 — подкормки месяца и сезонные задачи"
+  snooze_days: 2
+  max_repeats: 1
+  snooze_limit: 3        # после 3 отложек — вопрос владельцу, не растёт ли корневая гниль
+  photo_check_days: 14   # как часто просить фото для оценки состояния
+  photo_check_batch: 3   # сколько растений просить за раз
+
+# Профили ухода. dose = доля от дозы на упаковке удобрения.
+profiles:
+
+  tropical_aroid:      # Alocasia, Philodendron
+    dry_depth_cm: 2.5
+    interval: {summer: 6, winter: 9}
+    water: "обильно до вытекания из дренажа, через 15 мин слить поддон"
+    never: "не оставлять в воде, не лить в точку роста, шарики-поилки убрать"
+    humidity: "высокая, 50–60%"
+    feed: {dose: 0.5, every_days: 21, months: [3,4,5,6,7,8,9]}
+    notes: >
+      Зимой может сбросить все листья — это покой, не смерть: поливать редко, клубень не
+      выбрасывать, ждать весны. Кончики сохнут от сухого воздуха и жёсткой воды.
+
+  calathea:            # Goeppertia
+    dry_depth_cm: 1
+    interval: {summer: 4, winter: 6}
+    water: "умеренно, грунт не пересыхает глубже 1 см; вода мягкая"
+    never: "не пересушивать — сухие края не восстанавливаются"
+    humidity: "высокая, 60%+, увлажнитель рядом"
+    feed: {dose: 0.3, every_days: 28, months: [3,4,5,6,7,8,9]}
+    notes: "Коричневые края = жёсткая вода или сухой воздух. Реагирует на сквозняк."
+
+  fittonia:            # Fittonia, Pilea glauca
+    dry_depth_cm: 0.5
+    interval: {summer: 3, winter: 5}
+    water: "часто и понемногу, грунт всегда чуть влажный"
+    never: "не допускать полного пересыхания — вянет за сутки"
+    humidity: "высокая"
+    feed: {dose: 0.25, every_days: 28, months: [3,4,5,6,7,8,9]}
+
+  peperomia:
+    dry_depth_cm: 5      # примерно половина горшка
+    interval: {summer: 12, winter: 18}
+    water: "после просыхания половины объёма, умеренно"
+    never: "перелив опаснее засухи — листья становятся мягкими и опадают"
+    feed: {dose: 0.5, every_days: 30, months: [3,4,5,6,7,8,9]}
+
+  aglaonema:
+    dry_depth_cm: 3
+    interval: {summer: 8, winter: 12}
+    water: "умеренно, до вытекания"
+    feed: {dose: 0.5, every_days: 30, months: [3,4,5,6,7,8,9]}
+
+  ficus:
+    dry_depth_cm: 4
+    interval: {summer: 8, winter: 12}
+    water: "обильно, слить поддон; вода тёплая"
+    never: "не ставить у холодного стекла и на сквозняк"
+    feed: {dose: 0.5, every_days: 21, months: [3,4,5,6,7,8,9]}
+
+  schefflera_palm:
+    dry_depth_cm: 3.5
+    interval: {summer: 7, winter: 11}
+    water: "обильно, слить поддон"
+    feed: {dose: 0.5, every_days: 28, months: [3,4,5,6,7,8,9]}
+
+  coleus:
+    dry_depth_cm: 2
+    interval: {summer: 4, winter: 7}
+    water: "часто, мягкой водой"
+    feed: {dose: 0.5, every_days: 14, months: [3,4,5,6,7,8,9]}
+    notes: "Зимой вытягивается: прищипывать макушки раз в месяц, держать ближе к свету."
+
+  zz:                  # Zamioculcas
+    dry_depth_cm: 99     # просушить полностью
+    interval: {summer: 21, winter: 35}
+    water: "после полного просыхания, умеренно"
+    never: "залив — главная причина гибели"
+    feed: {dose: 0.3, months: [5], every_days: 365}
+
+  cactus:              # Opuntia
+    dry_depth_cm: 99
+    interval: {summer: 14, winter: 50}
+    water: "после полного просыхания и ещё 3 дней; зимой почти сухо"
+    feed: {dose: 0.5, months: [5], every_days: 365, fertilizer: "для кактусов"}
+
+  lithops:             # живые камни
+    dry_depth_cm: 99
+    trigger_only: true
+    months_allowed: [3, 4, 9, 10]
+    interval: {summer: 0, winter: 0}
+    water: "ТОЛЬКО когда сморщился и только в марте–апреле или сентябре–октябре"
+    never: >
+      не поливать ноябрь–февраль и всё время, пока старые листья сморщиваются и
+      расходятся на новые; не кормить никогда
+    feed: {dose: 0}
+
+  herbs:
+    dry_depth_cm: 2
+    interval: {summer: 4, winter: 10}
+    water: "по просыханию, вода не холодная"
+    feed: {dose: 0.5, every_days: 14, months: [3,4,5,6,7,8,9]}
+    notes: "Зимой на подоконнике вымерзает от стекла и загнивает от сырости. Лучше пересадить глубже в комнату."
+
+  caladium:            # Caladium bicolor
+    dry_depth_cm: 1.5
+    interval: {summer: 4, winter: 30}
+    water: "умеренно, грунт не пересыхает глубже 1–2 см, вода мягкая и тёплая"
+    never: "не заливать — клубень гниёт; зимой без листьев почти не поливать"
+    humidity: "высокая, 60%+"
+    feed: {dose: 0.5, every_days: 21, months: [3,4,5,6,7,8,9]}
+    notes: >
+      Клубневое растение: с поздней осени листья могут отмереть — это покой, а не гибель.
+      Клубень не выбрасывать, полив почти прекратить, ждать весны.
+
+  poinsettia:          # Euphorbia pulcherrima
+    dry_depth_cm: 2.5
+    interval: {summer: 6, winter: 5}
+    water: "умеренно, после просыхания верхних 2–3 см; воду из поддона сливать"
+    never: "не заливать и не ставить на холод/сквозняк; во время цветения не переставлять"
+    feed: {dose: 0.5, every_days: 30, months: [4,5,6,7,8,9]}
+    notes: >
+      Рождественская звезда: цветные прицветники держатся до января–февраля, потом опадают —
+      растение остаётся зелёным. Млечный сок раздражает кожу, обрезать в перчатках.
+
+  unknown:
+    dry_depth_cm: 3
+    interval: {summer: 7, winter: 10}
+    water: "после просыхания верхних 3 см, умеренно"
+    feed: {dose: 0.5, every_days: 28, months: [3,4,5,6,7,8,9]}
+
+# Растения. location и light — TBD до подтверждения владельцем.
+plants:
+  - id: P01
+    name: "Alocasia reginula 'Black Velvet'"
+    profile: tropical_aroid
+    confidence: high
+    care: "Свет яркий рассеянный без прямого солнца, тепло 20–27 °C и влажность 60%+."
+    location: shelf
+    notes: "В горшке мелкий зелёный «коврик» — убрать, забирает питание."
+  - id: P02
+    name: "Schefflera arboricola"
+    profile: schefflera_palm
+    confidence: high
+    care: "Свет яркий рассеянный или лёгкая полутень, летом 20–22 °C, зимой 16–18 °C, без сквозняков и батарей."
+    location: shelf
+    notes: "Вытянулась: света мало."
+  - id: P03
+    name: "Chamaedorea elegans (пальма)"
+    profile: schefflera_palm
+    confidence: high
+    care: "Полутень или рассеянный свет, регулярный полив и влажность 50–60%."
+    location: shelf
+  - id: P04
+    name: "Calathea warscewiczii / 'Shinestar'"
+    profile: calathea
+    confidence: high
+    care: "Рассеянный свет, 20–27 °C, влажность 60–80%, мягкая тёплая вода и никаких сквозняков."
+    location: shelf
+    notes: "Есть сухие края — следствие прошлых ошибок, не лечится."
+  - id: P05
+    name: "Zamioculcas zamiifolia 'Raven'"
+    profile: zz
+    confidence: high
+    care: "Светлое место без прямого солнца, полутень переносит, полив после полного просыхания грунта."
+    location: shelf
+  - id: P06
+    name: "Peperomia caperata"
+    profile: peperomia
+    confidence: high
+    care: "Умеренный рассеянный свет, полив после просыхания, сухой воздух переносит легко."
+    location: shelf
+  - id: P07
+    name: "Aglaonema (красный сорт)"
+    profile: aglaonema
+    confidence: high
+    care: "Рассеянный или умеренный свет (пёстрым больше), тепло и полив после подсыхания верхних 2–3 см."
+    location: shelf
+  - id: P08
+    name: "Fittonia albivenis (розовая + белая)"
+    profile: fittonia
+    confidence: high
+    care: "Яркий рассеянный свет без солнца, грунт всегда чуть влажный, тепло и высокая влажность."
+    location: shelf
+  - id: P09
+    name: "Pilea glauca 'Silver Sparkle'"
+    profile: fittonia
+    confidence: medium
+    care: "Яркий рассеянный свет, постоянно умеренно влажный грунт и высокая влажность воздуха."
+    location: windowsill
+  - id: P10
+    name: "Ящик: тимьян + мята/мелисса"
+    profile: herbs
+    confidence: high
+    care: "Яркий свет у окна, прохлада 16–20 °C зимой, полив по просыханию без застоя воды."
+    location: windowsill
+  - id: P11
+    name: "Ящик второй (почти погиб)"
+    profile: herbs
+    confidence: low
+    care: "Яркий свет у окна, прохлада 16–20 °C зимой, полив по просыханию без застоя воды."
+    location: windowsill
+    notes: "Решить: реанимировать или убрать. В сообщениях — без названия сорта."
+  - id: P12
+    name: "Calathea roseopicta 'Dottie'"
+    profile: calathea
+    confidence: high
+    care: "Рассеянный свет, 20–27 °C, влажность 60–80%, мягкая тёплая вода и никаких сквозняков."
+    location: shelf
+  - id: P13
+    name: "Coleus (Plectranthus scutellarioides)"
+    profile: coleus
+    confidence: high
+    care: "Яркий свет для насыщенного цвета, частый полив и прищипка, зимой прохладно 16–20 °C."
+    location: shelf
+    notes: "Вытянулся, нужна прищипка."
+  - id: P14
+    name: "Opuntia (кактус)"
+    profile: cactus
+    confidence: high
+    care: "Самое светлое окно, редкий полив после полного просыхания и сухая прохладная зимовка."
+    location: shelf
+    shared_pot: P15b
+    notes: "В одном горшке с P15b — поливать по правилу литопса: минимальное из двух."
+  - id: P15b
+    name: "Lithops (живые камни)"
+    profile: lithops
+    confidence: high
+    care: "Максимум солнца (южное окно), очень редкий полив, сухая зимовка и никакого полива в линьку."
+    location: shelf
+    notes: "Сосед кактуса в том же горшке."
+  - id: P15
+    name: "Alocasia тёмная глянцевая ('Ninja')"
+    profile: tropical_aroid
+    confidence: medium
+    care: "Свет яркий рассеянный без прямого солнца, тепло 20–27 °C и влажность 60%+."
+    location: table
+  - id: P16
+    name: "Alocasia baginda 'Silver Dragon'"
+    profile: tropical_aroid
+    confidence: high
+    care: "Свет яркий рассеянный без прямого солнца, тепло 20–27 °C и влажность 60%+."
+    location: table
+  - id: P17
+    name: "Злаковидное (пальма/кордилина?)"
+    profile: unknown
+    confidence: low
+    care: "Свет яркий рассеянный без прямого солнца, полив после просыхания верхнего слоя грунта."
+    location: shelf
+    notes: "Название не подтверждено."
+  - id: P18
+    name: "Calathea 'Freddie' / 'Beauty Star'"
+    profile: calathea
+    confidence: medium
+    care: "Рассеянный свет, 20–27 °C, влажность 60–80%, мягкая тёплая вода и никаких сквозняков."
+    location: shelf
+  - id: P19
+    name: "Zamioculcas zamiifolia 'Zenzi'"
+    profile: zz
+    confidence: high
+    care: "Светлое место без прямого солнца, полутень переносит, полив после полного просыхания грунта."
+    location: shelf
+  - id: P20
+    name: "Ficus elastica 'Tineke'"
+    profile: ficus
+    confidence: high
+    care: "Яркий рассеянный свет, полив после частичного просыхания и стабильное место без переездов."
+    location: windowsill
+    notes: "Мелкий «коврик» у корней убрать."
+  - id: P21
+    name: "Ficus lyrata"
+    profile: ficus
+    confidence: high
+    care: "Яркий рассеянный свет, стабильные условия, обильный полив летом и минимальный зимой."
+    location: windowsill
+  - id: P22
+    name: "Philodendron 'Birkin'"
+    profile: tropical_aroid
+    confidence: high
+    care: "Яркий рассеянный свет 10–12 часов в день, полив после подсыхания верхнего слоя и влажность выше средней."
+    location: table
+  - id: P23
+    name: "Caladium bicolor 'White Queen' (?)"
+    profile: caladium
+    confidence: medium
+    care: "Яркий рассеянный свет без прямого солнца, тепло 20–25 °C, влажность 60%+ и постоянно чуть влажный грунт."
+    location: table
+    notes: "Новый цветок от 24.11. Сорт white с зелёными жилками — уточнить точное название."
+  - id: P24
+    name: "Пуансеттия (Euphorbia pulcherrima), микс: белая, розовая, красная"
+    profile: poinsettia
+    confidence: high
+    care: "Яркий рассеянный свет, 18–22 °C без сквозняков, полив после просыхания верхних 2–3 см."
+    location: table
+    notes: "Новый цветок от 06.12. Похоже на три растения в одной композиции."
+
+# Общие подкормки: одно жидкое удобрение для декоративнолиственных,
+# половина дозы с упаковки. Исключения указаны в профилях.
+feeding_rules:
+  season: "март–сентябрь"
+  off_season: "октябрь–февраль — не кормить (кроме однократной подкормки кактуса в мае)"
+  never_feed:
+    - "P15b (Lithops)"
+    - "растение в первые 4–6 недель после пересадки или покупки"
+    - "больное, с пятнами, гнилью или вредителями"
+    - "по сухой земле — сначала полить, потом через день кормить"
+  technique: "половина дозы, разведённая в воде для полива; пролить грунт, не лить на листья"
+
+# Сезонные и разовые задачи.
+calendar:
+  - when: "каждый понедельник 10:00"
+    task: "осмотреть нижнюю сторону листьев 5 растений по кругу (щитовка, паутинный клещ), убрать жёлтые листья"
+  - when: "1 октября"
+    task: "перевести на зимние интервалы, прекратить подкормки, убрать от холодного стекла"
+  - when: "1 марта"
+    task: "проверить корни и необходимость пересадки, вернуть летний режим"
+  - when: "1 мая"
+    task: "однократная подкормка кактуса удобрением для кактусов"
+  - when: "каждые 30 дней"
+    task: "прищипнуть Coleus (P13); повернуть горшки на 90° для равномерного роста"
+
+# Тревожные признаки → что делать (для рекомендаций, не для автоматики).
+alerts:
+  - symptom: "жёлтые мягкие листья снизу"
+    cause: "перелив"
+    action: "просушить 5–7 дней, проверить дренаж, не поливать до просыхания"
+  - symptom: "сухие коричневые края"
+    cause: "жёсткая вода или сухой воздух"
+    action: "перейти на отстоянную/фильтрованную воду, увлажнитель; старые листья не восстановятся"
+  - symptom: "вянут листья, грунт влажный"
+    cause: "залив или гниль корней"
+    action: "не поливать, проверить запах и корни; при гнили — пересадка"
+  - symptom: "вытянутые бледные побеги"
+    cause: "мало света"
+    action: "ближе к окну или лампа; прищипка"
+  - symptom: "липкий налёт, точки, паутинка"
+    cause: "вредители"
+    action: "изолировать, обработать, не удобрять до выздоровления"
+
+# Схема состояния, которое бот должен вести.
+state_schema:
+  plants:
+    P01:
+      last_watered: "2026-11-20"
+      last_fed: null
+      snooze_count: 0
+      status: ok
+  format: "ISO-8601 даты"
