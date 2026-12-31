@@ -639,6 +639,16 @@ def plant_add_keyboard(pending_id, code: str) -> InlineKeyboardMarkup:
     )
 
 
+async def send_plant_check(message: Message, text: str, previous: bytes) -> None:
+    photo = BufferedInputFile(previous, filename="plant_previous.jpg")
+    if len(text) <= 1024:
+        await message.answer_photo(photo, caption=text)
+        return
+    await message.answer_photo(photo, caption="📷 Фото для сравнения (прошлое состояние)")
+    for part in split_message(text):
+        await message.answer(part)
+
+
 async def process_plant_photo(message: Message, user_id: int, data: bytes) -> None:
     tags.set_tag("растения")
     today = datetime.now(plants.MSK).date()
@@ -689,7 +699,11 @@ async def process_plant_photo(message: Message, user_id: int, data: bytes) -> No
             async with SessionLocal() as session:
                 await plants.record_check(session, user_id, code, photo_key, result, today)
                 await session.commit()
-            await message.answer(plants.format_check(plant, result))
+            text = plants.format_check(plant, result)
+            if previous:
+                await send_plant_check(message, text, previous)
+            else:
+                await message.answer(text)
             return
 
     code = plants.next_code([plant["id"] for plant in known_plants])
