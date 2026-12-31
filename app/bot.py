@@ -656,6 +656,9 @@ def plant_choice_keyboard(
             InlineKeyboardButton(text="❌ Не добавлять", callback_data=f"plantadd:no:{pending_id}"),
         ]
     )
+    rows.append(
+        [InlineKeyboardButton(text="🔍 Другое растение", callback_data=f"plantall:{pending_id}")]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -704,9 +707,20 @@ async def process_plant_photo(message: Message, user_id: int, data: bytes) -> No
         return
     async with SessionLocal() as session:
         known_plants = await plants.all_plants(session, user_id)
+        states = await plants.plant_states(session, user_id, known_plants)
+        refs = []
+        for plant in known_plants:
+            try:
+                ref = await plants.reference_photo(plant, states.get(plant["id"]))
+            except Exception:
+                log.exception("plant reference photo failed")
+                ref = None
+            if ref:
+                refs.append((plant["id"], ref))
+    sheet = plant_vision.build_reference_sheet(refs)
     known = [(plant["id"], plant["name"]) for plant in known_plants]
     try:
-        result = await plant_vision.analyze(known, (data, "image/jpeg"))
+        result = await plant_vision.analyze(known, (data, "image/jpeg"), sheet=sheet)
     except Exception:
         log.exception("plant analysis failed")
         await message.answer("Не смог разобрать фото растения. Попробуй ещё раз.")
@@ -933,7 +947,6 @@ async def on_plant_pick(callback: CallbackQuery) -> None:
         data = pending.data or {}
         plant = await plants.find_plant(session, user_id, code)
         state = await session.get(PlantState, (user_id, code)) if plant else None
-        previous_key = state.current_photo_key if state and state.current_photo_key else None
         await session.delete(pending)
         await session.commit()
     await callback.message.edit_reply_markup(reply_markup=None)
@@ -949,9 +962,7 @@ async def on_plant_pick(callback: CallbackQuery) -> None:
         return
     previous = None
     try:
-        previous = (
-            await storage.get(previous_key) if previous_key else await plants.photo_for(plant)
-        )
+        previous = await plants.reference_photo(plant, state)
     except Exception:
         log.exception("plant previous photo failed")
     result = data
@@ -1003,6 +1014,35 @@ async def on_plant_skip(callback: CallbackQuery) -> None:
     tags.set_tag("растения")
     await callback.message.edit_reply_markup(reply_markup=None)
     await callback.answer("Пропущено")
+
+
+@router.callback_query(F.data.startswith("plantall:"))
+async def on_plant_all(callback: CallbackQuery) -> None:
+    tags.set_tag("растения")
+    raw_id = (callback.data or "").split(":", 1)[1]
+    user_id = callback.from_user.id
+    async with SessionLocal() as session:
+        pending = await session.get(PendingPlant, uuid.UUID(raw_id))
+        if pending is None or pending.user_id != user_id:
+            await callback.answer("Уже обработано")
+            return
+        known_plants = await plants.all_plants(session, user_id)
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=(plant["name"] if len(plant["name"]) <= 40 else plant["name"][:39] + "…"),
+                callback_data=f"plantpick:{raw_id}:{plant['id']}",
+            )
+        ]
+        for plant in known_plants
+    ]
+    rows.append(
+        [InlineKeyboardButton(text="❌ Отмена", callback_data=f"plantadd:no:{raw_id}")]
+    )
+    await callback.message.edit_reply_markup(
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows)
+    )
+    await callback.answer("Все растения")
 
 
 @router.callback_query(F.data.startswith("plantadd:"))

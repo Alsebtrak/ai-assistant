@@ -47,6 +47,7 @@ def test_plant_choice_keyboard_offers_candidates_and_new():
         "plantpick:pid:P16",
         "plantadd:yes:pid",
         "plantadd:no:pid",
+        "plantall:pid",
     ]
     labels = [button.text for row in keyboard.inline_keyboard for button in row]
     assert labels[0].startswith("✅ Alocasia reginula")

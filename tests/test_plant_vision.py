@@ -1,4 +1,7 @@
+import io
 import json
+
+from PIL import Image
 
 from app import plant_vision
 
@@ -74,3 +77,13 @@ def test_parse_assessment_defaults():
     )
     assert result["trend"] == "same"
     assert result["issues"] == []
+
+
+def test_build_reference_sheet():
+    buffer = io.BytesIO()
+    Image.new("RGB", (50, 50), "green").save(buffer, format="JPEG")
+    data = buffer.getvalue()
+    sheet = plant_vision.build_reference_sheet([("P01", data), ("P16", data)])
+    assert sheet is not None
+    assert sheet.startswith(b"\xff\xd8")
+    assert plant_vision.build_reference_sheet([]) is None

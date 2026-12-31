@@ -1,8 +1,11 @@
 """Распознавание растения и оценка состояния по фото через vision-модель."""
 
 import base64
+import io
 import math
 from typing import Any
+
+from PIL import Image, ImageDraw, ImageFont, ImageOps, UnidentifiedImageError
 
 from app import llm, plants
 from app.config import settings
@@ -17,18 +20,56 @@ def _data_url(image: tuple[bytes, str]) -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode()}"
 
 
-def _analyze_system(known_text: str, has_previous: bool) -> str:
+def build_reference_sheet(
+    items: list[tuple[str, bytes]], tile: int = 220, cols: int = 5
+) -> bytes | None:
+    """Коллаж эталонных фото растений: плитки подписаны кодами P01, P02, ..."""
+    if not items:
+        return None
+    cols = min(cols, len(items))
+    rows = (len(items) + cols - 1) // cols
+    label = 26
+    sheet = Image.new("RGB", (cols * tile, rows * (tile + label)), "white")
+    draw = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.load_default(size=20)
+    except TypeError:
+        font = ImageFont.load_default()
+    for index, (code, data) in enumerate(items):
+        try:
+            with Image.open(io.BytesIO(data)) as source:
+                image = ImageOps.fit(source.convert("RGB"), (tile, tile))
+        except (OSError, ValueError, UnidentifiedImageError):
+            image = Image.new("RGB", (tile, tile), (230, 230, 230))
+        x = (index % cols) * tile
+        y = (index // cols) * (tile + label)
+        sheet.paste(image, (x, y))
+        draw.text((x + 6, y + tile + 3), code, fill="black", font=font)
+    out = io.BytesIO()
+    sheet.save(out, format="JPEG", quality=85)
+    return out.getvalue()
+
+
+def _analyze_system(known_text: str, has_previous: bool, has_sheet: bool = False) -> str:
     profiles = ", ".join(plants.PLAN["profiles"].keys())
     compare = (
         "Фото 1 — прошлое состояние, фото 2 — текущее: trend = better|same|worse."
         if has_previous
         else "Прошлого фото нет: trend = first."
     )
+    sheet_note = (
+        "На коллаже — эталонные фото твоих известных растений, каждая плитка подписана "
+        "кодом. Сравни растение на текущем фото с плитками коллажа и выбирай "
+        "existing_code/candidates по внешнему виду, а не только по названию.\n"
+        if has_sheet
+        else ""
+    )
     return (
         "Ты помогаешь следить за комнатными растениями. На фото — растение владельца.\n"
         "Известные растения (код: название):\n"
         f"{known_text}\n\n"
-        "existing_code указывай только если уверен, что на фото тот же вид и сорт; при "
+        + sheet_note
+        + "existing_code указывай только если уверен, что на фото тот же вид и сорт; при "
         "малейшем сомнении ставь null. В candidates перечисли до 4 кодов только реально "
         "похожих известных растений (тот же род или похожая форма листьев), даже если "
         "выбрал existing_code; не добавляй неподходящие растения.\n"
@@ -183,6 +224,7 @@ async def analyze(
     known: list[tuple[str, str]],
     current: tuple[bytes, str],
     previous: tuple[bytes, str] | None = None,
+    sheet: bytes | None = None,
 ) -> dict:
     known_text = "\n".join(f"{code}: {name}" for code, name in known) or "—"
     content: list[dict[str, Any]] = []
@@ -193,9 +235,19 @@ async def analyze(
     else:
         content.append({"type": "text", "text": "Фото растения:"})
     content.append({"type": "image_url", "image_url": {"url": _data_url(current)}})
+    if sheet:
+        content.append(
+            {"type": "text", "text": "Коллаж эталонных фото твоих растений (подписи — коды):"}
+        )
+        content.append(
+            {"type": "image_url", "image_url": {"url": _data_url((sheet, "image/jpeg"))}}
+        )
     raw = await llm.chat(
         [
-            {"role": "system", "content": _analyze_system(known_text, bool(previous))},
+            {
+                "role": "system",
+                "content": _analyze_system(known_text, bool(previous), bool(sheet)),
+            },
             {"role": "user", "content": content},
         ],
         model=settings.llm_vision_model,

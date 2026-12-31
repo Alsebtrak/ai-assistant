@@ -334,6 +334,12 @@ async def photo_for(plant: dict) -> bytes | None:
     return path.read_bytes() if path else None
 
 
+async def reference_photo(plant: dict, state: PlantState | None = None) -> bytes | None:
+    if state and state.current_photo_key:
+        return await storage.get(state.current_photo_key)
+    return await photo_for(plant)
+
+
 async def plant_states(
     session: AsyncSession, user_id: int, plants_list: list[dict]
 ) -> dict[str, PlantState]:
